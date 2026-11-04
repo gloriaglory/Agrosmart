@@ -1,4 +1,7 @@
-from django.db.models import Prefetch, Q
+from datetime import date, timedelta
+
+from django.db.models import Count, Prefetch, Q
+from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -30,8 +33,58 @@ class ContentViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly, IsAuthorOrAdmin]
     parser_classes = [MultiPartParser, FormParser]
 
+    PERIODS = {'week': 7, 'month': 30, 'year': 365}
+    SORTS = {
+        'newest': ['-created_at'],
+        'oldest': ['created_at'],
+        'comments': ['-num_comments', '-created_at'],
+        'title': ['title'],
+    }
+
     def get_queryset(self):
-        return visible_posts(self.request.user).order_by('-created_at')
+        qs = visible_posts(self.request.user).annotate(num_comments=Count('comments'))
+        if self.action == 'list':
+            qs = self.filter_list(qs)
+        sort = self.request.query_params.get('sort', 'newest')
+        return qs.order_by(*self.SORTS.get(sort, self.SORTS['newest']))
+
+    def filter_list(self, qs):
+        """
+        Optional filters:
+          type=article|video          search=<words in title, article text, video description or author>
+          period=week|month|year      date_from=YYYY-MM-DD  date_to=YYYY-MM-DD
+          mine=1 (your own posts)     sort=newest|oldest|comments|title
+        """
+        params = self.request.query_params
+
+        kind = params.get('type')
+        if kind in ('video', Content.YOUTUBE):
+            qs = qs.filter(type=Content.YOUTUBE)
+        elif kind == Content.ARTICLE:
+            qs = qs.filter(type=Content.ARTICLE)
+
+        for word in params.get('search', '').split():
+            qs = qs.filter(
+                Q(title__icontains=word)
+                | Q(type=Content.ARTICLE, url_or_text__icontains=word)
+                | Q(description__icontains=word)
+                | Q(author__username__icontains=word)
+                | Q(author__first_name__icontains=word)
+                | Q(author__last_name__icontains=word)
+            )
+
+        days = self.PERIODS.get(params.get('period', ''))
+        if days:
+            qs = qs.filter(created_at__gte=timezone.now() - timedelta(days=days))
+        for name, lookup in (('date_from', 'created_at__date__gte'), ('date_to', 'created_at__date__lte')):
+            try:
+                qs = qs.filter(**{lookup: date.fromisoformat(params[name])})
+            except (KeyError, ValueError):
+                pass  # missing or not a valid date: ignore
+
+        if params.get('mine') in ('1', 'true') and self.request.user.is_authenticated:
+            qs = qs.filter(author=self.request.user)
+        return qs
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)

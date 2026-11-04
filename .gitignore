@@ -8,6 +8,8 @@ venv/
 
 # Env / secrets
 .env
+.env.*
+!.env.example
 
 # Local databases (contain user data; use `python manage.py seed_demo` for sample data)
 *.sqlite3

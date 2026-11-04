@@ -9,6 +9,7 @@ from . import youtube
 
 logger = logging.getLogger(__name__)
 MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024
+MAX_DESCRIPTION_CHARS = 2000
 
 MAX_COMMENT_LENGTH = 2200  # same limit as Instagram
 
@@ -106,12 +107,14 @@ class ContentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Content
-        fields = ['id', 'title', 'type', 'url_or_text', 'thumbnail', 'author', 'status',
+        fields = ['id', 'title', 'type', 'url_or_text', 'description', 'thumbnail', 'author', 'status',
                   'moderation_note', 'comments_count', 'created_at']
         read_only_fields = ['status']
 
     def get_comments_count(self, obj):
-        return obj.comments.count()
+        # Lists count comments in the same query (num_comments); fall back for single posts
+        count = getattr(obj, 'num_comments', None)
+        return obj.comments.count() if count is None else count
 
     def get_moderation_note(self, obj):
         # Only the author and admins see why a post is waiting or was rejected
@@ -127,6 +130,13 @@ class ContentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Add a title.")
         return value
 
+    def validate_description(self, value):
+        value = (value or '').strip()
+        if len(value) > MAX_DESCRIPTION_CHARS:
+            raise serializers.ValidationError(
+                f"Keep the description under {MAX_DESCRIPTION_CHARS:,} characters.")
+        return value
+
     def validate_thumbnail(self, value):
         if value and value.size > MAX_THUMBNAIL_BYTES:
             raise serializers.ValidationError("Thumbnail must be smaller than 5 MB.")
@@ -140,7 +150,12 @@ class ContentSerializer(serializers.ModelSerializer):
                 {'url_or_text': "Add the article text." if kind == Content.ARTICLE else "Add a YouTube link."}
             )
 
-        text_to_check = f"{title}\n\n{body}"
+        # Descriptions are for videos; an article's text is its body
+        if kind == Content.ARTICLE:
+            attrs['description'] = ''
+        description = (get('description') or '') if kind == Content.YOUTUBE else ''
+
+        text_to_check = f"{title}\n\n{description}\n\n{body}" if description else f"{title}\n\n{body}"
         review_reasons = []
 
         if kind == Content.YOUTUBE:

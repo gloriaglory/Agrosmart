@@ -1,8 +1,8 @@
 import { API_URL, authHeaders } from "../config";
 import PageHero from "../components/PageHero";
 import learnHeroImg from "../assets/images/farm2.jpeg";
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import Comments from "../components/Comments";
 import { useUser } from "../UserContext";
 
@@ -13,18 +13,50 @@ interface Content {
   title: string;
   type: "article" | "youtube";
   url_or_text: string;
+  description: string;
   thumbnail?: string;
   author: { id: number; username: string; name: string } | null;
   status: "approved" | "pending" | "rejected";
   moderation_note: string;
   comments_count: number;
+  created_at: string;
 }
+
+// Filter choices; the values match the API's query parameters
+const TYPE_OPTIONS = [
+  { value: "", label: "All" },
+  { value: "article", label: "Articles" },
+  { value: "video", label: "Videos" },
+];
+const PERIOD_OPTIONS = [
+  { value: "", label: "Any time" },
+  { value: "week", label: "Past week" },
+  { value: "month", label: "Past month" },
+  { value: "year", label: "Past year" },
+  { value: "custom", label: "Choose dates" },
+];
+const SORT_OPTIONS = [
+  { value: "", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "comments", label: "Most discussed" },
+  { value: "title", label: "Title A–Z" },
+];
+const FILTER_KEYS = ["q", "type", "period", "from", "to", "sort", "mine"];
+
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 
 const emptyForm = {
   title: "",
   type: "article" as "article" | "youtube",
   url_or_text: "",
+  description: "",
 };
+const MAX_DESCRIPTION = 2000;
 
 // Turn a DRF error response into one readable message
 const errorMessage = (data: unknown) => {
@@ -46,15 +78,86 @@ export default function Education() {
   const [publishing, setPublishing] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Filters live in the address bar, so a filtered view can be shared or bookmarked
+  const [searchParams, setSearchParams] = useSearchParams();
+  const type = searchParams.get("type") ?? "";
+  const period = searchParams.get("period") ?? "";
+  const dateFrom = searchParams.get("from") ?? "";
+  const dateTo = searchParams.get("to") ?? "";
+  const sort = searchParams.get("sort") ?? "";
+  const mine = searchParams.get("mine") === "1";
+  const [search, setSearch] = useState(searchParams.get("q") ?? "");
+  const filtersActive = FILTER_KEYS.some((k) => searchParams.get(k));
+
+  const setFilter = useCallback(
+    (key: string, value: string) =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          if (key === "period" && value !== "custom") {
+            next.delete("from");
+            next.delete("to");
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+
+  // Search after a short pause in typing
+  useEffect(() => {
+    const timer = setTimeout(() => setFilter("q", search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search, setFilter]);
+
+  const clearFilters = () => {
+    setSearch("");
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        FILTER_KEYS.forEach((k) => next.delete(k));
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const query = new URLSearchParams();
+  if (searchParams.get("q")) query.set("search", searchParams.get("q")!);
+  if (type) query.set("type", type);
+  if (period && period !== "custom") query.set("period", period);
+  if (period === "custom" && dateFrom) query.set("date_from", dateFrom);
+  if (period === "custom" && dateTo) query.set("date_to", dateTo);
+  if (sort) query.set("sort", sort);
+  if (mine && user) query.set("mine", "1");
+  const queryString = query.toString();
 
   // Only the author or an admin can delete a post
   const canManage = (c: Content) =>
     !!user && (user.is_staff || c.author?.id === user.id);
 
+  // Ignore answers to older requests when filters change quickly
+  const latestRequest = useRef(0);
   const fetchContents = useCallback(async () => {
-    const res = await fetch(CONTENTS_API, { headers: authHeaders() });
-    if (res.ok) setContents(await res.json());
-  }, []);
+    const request = ++latestRequest.current;
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `${CONTENTS_API}${queryString ? `?${queryString}` : ""}`,
+        { headers: authHeaders() },
+      );
+      if (res.ok && request === latestRequest.current) {
+        setContents(await res.json());
+      }
+    } finally {
+      if (request === latestRequest.current) setLoading(false);
+    }
+  }, [queryString]);
 
   useEffect(() => {
     fetchContents();
@@ -76,6 +179,9 @@ export default function Education() {
     formData.append("title", newContent.title);
     formData.append("type", newContent.type);
     formData.append("url_or_text", newContent.url_or_text);
+    if (newContent.type === "youtube" && newContent.description.trim()) {
+      formData.append("description", newContent.description.trim());
+    }
     if (thumbnailFile && newContent.type === "article") {
       formData.append("thumbnail", thumbnailFile);
     }
@@ -171,10 +277,134 @@ export default function Education() {
             </button>
           </p>
         )}
-        {contents.length === 0 && (
+        {/* Filters */}
+        <div className="mb-8 space-y-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <input
+              type="search"
+              placeholder="Search by title, description or author"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="input lg:max-w-sm"
+              aria-label="Search posts"
+            />
+            <div
+              className="flex gap-1 rounded-full border border-stone-200 bg-white p-1"
+              role="group"
+              aria-label="Post type"
+            >
+              {TYPE_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  onClick={() => setFilter("type", o.value)}
+                  aria-pressed={type === o.value}
+                  className={`flex-1 rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                    type === o.value
+                      ? "bg-primary text-white"
+                      : "text-stone-600 hover:bg-stone-100"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            <select
+              value={period}
+              onChange={(e) => setFilter("period", e.target.value)}
+              className="input lg:w-44"
+              aria-label="Date posted"
+            >
+              {PERIOD_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={sort}
+              onChange={(e) => setFilter("sort", e.target.value)}
+              className="input lg:w-44"
+              aria-label="Sort by"
+            >
+              {SORT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
+            {period === "custom" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="date-from" className="text-stone-600">
+                  From
+                </label>
+                <input
+                  id="date-from"
+                  type="date"
+                  value={dateFrom}
+                  max={dateTo || undefined}
+                  onChange={(e) => setFilter("from", e.target.value)}
+                  className="input w-auto py-1.5"
+                />
+                <label htmlFor="date-to" className="text-stone-600">
+                  to
+                </label>
+                <input
+                  id="date-to"
+                  type="date"
+                  value={dateTo}
+                  min={dateFrom || undefined}
+                  onChange={(e) => setFilter("to", e.target.value)}
+                  className="input w-auto py-1.5"
+                />
+              </div>
+            )}
+            {user && (
+              <label className="flex cursor-pointer items-center gap-2 text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={mine}
+                  onChange={(e) =>
+                    setFilter("mine", e.target.checked ? "1" : "")
+                  }
+                  className="h-4 w-4 accent-primary"
+                />
+                Only my posts
+              </label>
+            )}
+            <span className="text-stone-500" aria-live="polite">
+              {loading
+                ? "Loading…"
+                : `${contents.length} post${contents.length === 1 ? "" : "s"}`}
+            </span>
+            {filtersActive && (
+              <button
+                onClick={clearFilters}
+                className="font-medium text-primary hover:underline"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!loading && contents.length === 0 && (
           <div className="card p-10 text-center">
-            <p className="font-medium text-stone-900">No content yet</p>
-            <p className="muted mt-1">Articles and videos will appear here.</p>
+            <p className="font-medium text-stone-900">
+              {filtersActive ? "No posts match your filters" : "No content yet"}
+            </p>
+            <p className="muted mt-1">
+              {filtersActive
+                ? "Try other words, another type or a wider date range."
+                : "Articles and videos will appear here."}
+            </p>
+            {filtersActive && (
+              <button onClick={clearFilters} className="btn-secondary mt-4">
+                Clear filters
+              </button>
+            )}
           </div>
         )}
 
@@ -230,19 +460,20 @@ export default function Education() {
                   )}
                 </div>
                 <h3 className="mt-1 font-semibold text-stone-900">{c.title}</h3>
-                {c.author && (
-                  <p className="mt-0.5 text-xs text-stone-500">
-                    by {c.author.username}
-                  </p>
-                )}
+                <p className="mt-0.5 text-xs text-stone-500">
+                  {c.author && <>by {c.author.username} · </>}
+                  <time dateTime={c.created_at}>
+                    {formatDate(c.created_at)}
+                  </time>
+                </p>
                 {c.moderation_note && (
                   <p className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs text-stone-600">
                     {c.moderation_note}
                   </p>
                 )}
-                {c.type === "article" && (
+                {(c.type === "article" || c.description) && (
                   <p className="mt-1 text-sm text-stone-600 line-clamp-3">
-                    {c.url_or_text}
+                    {c.type === "article" ? c.url_or_text : c.description}
                   </p>
                 )}
                 <div className="mt-auto flex items-center justify-between pt-4 text-sm">
@@ -283,13 +514,22 @@ export default function Education() {
               {/* Post */}
               <div className="max-h-[40vh] shrink-0 overflow-y-auto bg-stone-50 md:max-h-none md:w-3/5 md:shrink">
                 {activeContent.type === "youtube" ? (
-                  <div className="flex h-full items-center bg-stone-900">
-                    <iframe
-                      className="aspect-video w-full"
-                      src={embedUrl(activeContent.url_or_text)}
-                      allowFullScreen
-                      title={activeContent.title}
-                    />
+                  <div
+                    className={`flex flex-col ${activeContent.description ? "" : "h-full justify-center bg-stone-900"}`}
+                  >
+                    <div className="bg-stone-900">
+                      <iframe
+                        className="aspect-video w-full"
+                        src={embedUrl(activeContent.url_or_text)}
+                        allowFullScreen
+                        title={activeContent.title}
+                      />
+                    </div>
+                    {activeContent.description && (
+                      <p className="whitespace-pre-line p-6 text-sm leading-relaxed text-stone-700">
+                        {activeContent.description}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <article>
@@ -424,6 +664,38 @@ export default function Education() {
                     className="input"
                   />
                 </div>
+                {newContent.type === "youtube" && (
+                  <div>
+                    <label htmlFor="description" className="label">
+                      Description{" "}
+                      <span className="font-normal text-stone-400">
+                        (optional)
+                      </span>
+                    </label>
+                    <textarea
+                      id="description"
+                      rows={4}
+                      maxLength={MAX_DESCRIPTION}
+                      placeholder="What does the video show? Who is it for?"
+                      value={newContent.description}
+                      onChange={(e) =>
+                        setNewContent({
+                          ...newContent,
+                          description: e.target.value,
+                        })
+                      }
+                      className="input"
+                      aria-describedby="description-count"
+                    />
+                    <p
+                      id="description-count"
+                      className="mt-1 text-right text-xs text-stone-400"
+                    >
+                      {newContent.description.length.toLocaleString()} /{" "}
+                      {MAX_DESCRIPTION.toLocaleString()}
+                    </p>
+                  </div>
+                )}
                 {newContent.type === "article" && (
                   <div>
                     <label htmlFor="thumb" className="label">

@@ -37,7 +37,11 @@ import {
 const AXIS = { fontSize: 12, fill: "#78716c" };
 const GRID = "#e7e5e4";
 const GREEN = "#166534";
-const PIE_COLORS = ["#14532d", "#166534", "#15803d", "#16a34a", "#4ade80", "#86efac", "#a8a29e", "#78716c"];
+// One colour per slice of the top-10 pie
+const PIE_COLORS = [
+  "#14532d", "#166534", "#15803d", "#16a34a", "#22c55e",
+  "#4ade80", "#86efac", "#a8a29e", "#78716c", "#57534e",
+];
 
 const prefersReducedMotion =
   typeof window !== "undefined" &&
@@ -291,6 +295,26 @@ const PriceTrendsGraph = ({
     }));
   }, [items]);
 
+  // The five crops listed most often, for the average price chart
+  const topCrops = useMemo(
+    () =>
+      [...perCrop]
+        .sort((a, b) => b.listings - a.listings || a.name.localeCompare(b.name))
+        .slice(0, 5)
+        .map((c) => ({ ...c, label: `${c.name} (${c.listings})` })),
+    [perCrop],
+  );
+
+  // The ten regions with the most listings, for the pie chart
+  const topRegions = useMemo(
+    () =>
+      [...summaries]
+        .filter((s) => s.listings > 0)
+        .sort((a, b) => b.listings - a.listings || a.region.localeCompare(b.region))
+        .slice(0, 10),
+    [summaries],
+  );
+
   const selectedSummary = summaries.find((s) => s.region === selectedRegion);
 
   return (
@@ -360,30 +384,36 @@ const PriceTrendsGraph = ({
 
         {/* Pie chart */}
         <div className="card card-hover p-6">
-          <h3 className="font-medium text-stone-900">Listings by crop</h3>
-          <p className="muted">Share of all listings</p>
+          <h3 className="font-medium text-stone-900">Listings by region</h3>
+          <p className="muted">Top 10 regions by number of listings</p>
           <div className="mt-4 h-72">
-            {perCrop.length === 0 ? (
+            {topRegions.length === 0 ? (
               <EmptyChart />
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
-                    data={perCrop}
+                    data={topRegions}
                     dataKey="listings"
-                    nameKey="name"
+                    nameKey="region"
                     cx="50%"
                     cy="45%"
                     innerRadius={50}
                     outerRadius={85}
                     stroke="#fff"
                   >
-                    {perCrop.map((_, index) => (
+                    {topRegions.map((_, index) => (
                       <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
                     ))}
                   </Pie>
                   <Tooltip formatter={(value) => `${value} listing${value === 1 ? "" : "s"}`} />
-                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
+                  <Legend
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: 12 }}
+                    // Dark text stays readable next to the light slice colours
+                    formatter={(value) => <span className="text-stone-700">{value}</span>}
+                  />
                 </PieChart>
               </ResponsiveContainer>
             )}
@@ -393,17 +423,24 @@ const PriceTrendsGraph = ({
         {/* Bar chart */}
         <div className="card card-hover p-6 lg:col-span-2">
           <h3 className="font-medium text-stone-900">Average listed price</h3>
-          <p className="muted">TZS, per crop</p>
-          <div className="mt-4" style={{ height: Math.max(240, perCrop.length * 34 + 40) }}>
-            {perCrop.length === 0 ? (
+          <p className="muted">Top 5 most-listed crops, TZS (number of listings in brackets)</p>
+          <div className="mt-4 h-60">
+            {topCrops.length === 0 ? (
               <EmptyChart />
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={perCrop} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }}>
+                <BarChart data={topCrops} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }}>
                   <CartesianGrid stroke={GRID} horizontal={false} />
                   <XAxis type="number" tick={AXIS} tickLine={false} axisLine={{ stroke: GRID }} />
-                  <YAxis dataKey="name" type="category" tick={AXIS} tickLine={false} axisLine={false} width={90} />
-                  <Tooltip formatter={(value) => formatPrice(value as number)} cursor={{ fill: "#f5f5f4" }} />
+                  <YAxis dataKey="label" type="category" tick={AXIS} tickLine={false} axisLine={false} width={110} />
+                  <Tooltip
+                    formatter={(value, _name, item) => [
+                      formatPrice(value as number),
+                      `Average of ${item.payload.listings} listing${item.payload.listings === 1 ? "" : "s"}`,
+                    ]}
+                    labelFormatter={(_label, payload) => payload?.[0]?.payload.name ?? ""}
+                    cursor={{ fill: "#f5f5f4" }}
+                  />
                   <Bar dataKey="avgPrice" name="Average price" fill={GREEN} barSize={12} radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>

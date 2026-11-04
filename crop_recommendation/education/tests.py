@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from .models import Comment, Content
@@ -223,6 +226,42 @@ class PostTests(APITestCase):
         res = self.create(self.author, type="youtube", url_or_text="https://example.com/video")
         self.assertEqual(res.status_code, 400)
 
+    VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    def create_video(self, **data):
+        with mock.patch("education.youtube.video_info", return_value={"title": "Drip irrigation", "channel": "Farm TV"}):
+            return self.create(self.author, type="youtube", url_or_text=self.VIDEO, **data)
+
+    def test_video_description_is_saved(self):
+        res = self.create_video(description="  How to lay drip lines for tomatoes.  ")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["description"], "How to lay drip lines for tomatoes.")
+
+    def test_video_description_is_optional(self):
+        res = self.create_video()
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["description"], "")
+
+    def test_video_description_is_moderated(self):
+        res = self.create_video(description="watch free porn here")
+        self.assertEqual(res.status_code, 400)
+
+    def test_long_video_description_rejected(self):
+        res = self.create_video(description="a" * 2001)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("description", res.data)
+
+    def test_articles_do_not_keep_a_description(self):
+        res = self.create(self.author, description="ignored")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["description"], "")
+
+    def test_search_finds_words_in_description(self):
+        self.create_video(description="Lay drip lines along tomato rows.")
+        Content.objects.update(status=Content.APPROVED)
+        res = self.client.get(self.url, {"search": "tomato"})
+        self.assertEqual([c["title"] for c in res.data], ["Composting basics"])
+
     def test_cannot_comment_on_pending_post(self):
         post_id = self.create(self.author).data["id"]
         self.client.force_authenticate(self.author)
@@ -254,3 +293,58 @@ class ModerationFallbackTests(APITestCase):
     def test_reasoning_before_verdict_is_ignored(self):
         self.assertEqual(moderation._parse_verdict("<think>looks fine</think>\nsafe"), ("safe", []))
         self.assertEqual(moderation._parse_verdict("Analysis...\nunsafe: hate speech"), ("unsafe", ["hate speech"]))
+
+
+class PostFilterTests(APITestCase):
+    url = "/api/education/contents/"
+
+    def setUp(self):
+        self.asha = User.objects.create_user("asha", "a@example.com", "p", first_name="Asha", last_name="Mushi")
+        self.juma = User.objects.create_user("juma", "j@example.com", "p")
+        approved = Content.APPROVED
+        self.compost = Content.objects.create(title="Composting basics", type=Content.ARTICLE,
+                                              url_or_text="Mix greens and browns.", author=self.asha, status=approved)
+        self.maize = Content.objects.create(title="Maize spacing", type=Content.YOUTUBE,
+                                            url_or_text="https://www.youtube.com/watch?v=abc", author=self.juma, status=approved)
+        self.old = Content.objects.create(title="Drip irrigation", type=Content.ARTICLE,
+                                          url_or_text="Save water with drip lines.", author=self.juma, status=approved)
+        Content.objects.filter(pk=self.old.pk).update(created_at=timezone.now() - timedelta(days=100))
+        Comment.objects.create(content=self.maize, author=self.asha, text="Very useful")
+        Comment.objects.create(content=self.maize, author=self.juma, text="Thanks")
+
+    def titles(self, **params):
+        res = self.client.get(self.url, params)
+        self.assertEqual(res.status_code, 200)
+        return [c["title"] for c in res.data]
+
+    def test_newest_first_by_default(self):
+        self.assertEqual(self.titles(), ["Maize spacing", "Composting basics", "Drip irrigation"])
+
+    def test_filter_by_type(self):
+        self.assertEqual(self.titles(type="video"), ["Maize spacing"])
+        self.assertEqual(self.titles(type="article"), ["Composting basics", "Drip irrigation"])
+
+    def test_search_title_text_and_author(self):
+        self.assertEqual(self.titles(search="maize"), ["Maize spacing"])
+        self.assertEqual(self.titles(search="drip water"), ["Drip irrigation"])  # every word must match
+        self.assertEqual(self.titles(search="Mushi"), ["Composting basics"])    # author's name
+        self.assertEqual(self.titles(search="youtube"), [])                      # video links are not searched
+
+    def test_filter_by_period_and_dates(self):
+        self.assertEqual(self.titles(period="month"), ["Maize spacing", "Composting basics"])
+        cutoff = (timezone.now() - timedelta(days=50)).date().isoformat()
+        self.assertEqual(self.titles(date_to=cutoff), ["Drip irrigation"])
+        self.assertEqual(len(self.titles(date_from="not-a-date")), 3)
+
+    def test_sorting(self):
+        self.assertEqual(self.titles(sort="oldest")[0], "Drip irrigation")
+        self.assertEqual(self.titles(sort="comments")[0], "Maize spacing")
+        self.assertEqual(self.titles(sort="title"), ["Composting basics", "Drip irrigation", "Maize spacing"])
+
+    def test_my_posts(self):
+        self.client.force_authenticate(self.asha)
+        self.assertEqual(self.titles(mine=1), ["Composting basics"])
+
+    def test_comment_count_in_list(self):
+        res = self.client.get(self.url, {"search": "maize"})
+        self.assertEqual(res.data[0]["comments_count"], 2)

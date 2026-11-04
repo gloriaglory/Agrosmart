@@ -17,6 +17,8 @@ class Content(models.Model):
     title = models.CharField(max_length=255)
     type = models.CharField(max_length=10, choices=CONTENT_TYPES, default=ARTICLE)
     url_or_text = models.TextField()
+    # Optional text shown with a YouTube video (articles keep their text in url_or_text)
+    description = models.TextField(blank=True, default='')
     
     thumbnail = models.ImageField(  
         upload_to=upload_to,
