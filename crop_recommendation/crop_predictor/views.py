@@ -33,6 +33,8 @@ def recommend_crop(request):
     address = request.data.get('address')
     lat = request.data.get('latitude')
     lon = request.data.get('longitude')
+    # The farmer can water the field, so rainfall stops limiting crops
+    irrigated = str(request.data.get('irrigated', '')).lower() in ('true', '1', 'yes')
 
     if address and (not lat or not lon):
         lat, lon = get_lat_lon(address)
@@ -73,7 +75,8 @@ def recommend_crop(request):
     except Exception as e:
         print(f"Local farming model failed: {e}")
         shares = None
-    recommendations = recommend(climate, soil, shares, prevalence.ecocrop_weight() if shares else 1.0)
+    recommendations = recommend(climate, soil, shares, prevalence.ecocrop_weight() if shares else 1.0,
+                                irrigated=irrigated)
     with ThreadPoolExecutor(max_workers=3) as pool:
         markets = list(pool.map(lambda r: market_info(r["key"], region, lat, lon), recommendations))
 
@@ -83,6 +86,7 @@ def recommend_crop(request):
             'longitude': lon,
             'region': region,
             'address': address if address else 'N/A',
+            'irrigated': irrigated,
         },
         'soil_properties': label_soil(soil),
         # Long-term averages, not today's weather

@@ -27,6 +27,7 @@ FACTOR_NAMES = {
     "dry_season": "too short a dry season",
 }
 ALTITUDE_MARGIN_M = 500  # the score falls from 1 at a crop's altitude limit to 0 this far above it
+LOWLAND_SLOPE_DEG = 2  # flatter than this, water runs on and collects (valley bottoms, plains)
 
 LIGHT_TEXTURES = {"sand", "loamy sand", "sandy loam"}
 HEAVY_TEXTURES = {"clay", "silty clay", "sandy clay"}
@@ -86,13 +87,35 @@ def dry_months(climate):
     return sum(r < RAINY_MONTH_MM for r in climate["monthly_rainfall"])
 
 
-def rainfall_fit(crop, climate):
+def is_lowland(soil):
+    """Flat land or wetland, where fields collect water running in from around them."""
+    cover = (soil.get("land_cover_2019") or "").lower()
+    slope = soil.get("slope_angle")
+    return "wetland" in cover or (slope is not None and slope <= LOWLAND_SLOPE_DEG)
+
+
+def rainfall_range(crop, soil):
+    """The crop's rainfall range here: crops grown in flooded fields need less rain on lowland."""
+    if crop.get("lowland_rainfall") and is_lowland(soil):
+        return crop["lowland_rainfall"]
+    return crop["rainfall"]
+
+
+def rainfall_fit(crop, climate, soil=None):
     """
     ECOCROP rainfall ranges are yearly totals. Each of the recorded years is scored on its
     own and averaged, so a place where rain often fails scores lower than its average suggests.
+
+    Annual crops are not marked down for more yearly rain than their ideal: they grow for
+    a few months, so rain outside their season does not affect them. (In held-out tests
+    this matched what farmers grow better than ECOCROP's upper limit.) Perennials, which
+    stand in the field all year, keep the full range.
     """
+    low, opt_low, opt_high, high = rainfall_range(crop, soil or {})
+    if not crop["perennial"]:
+        opt_high = high = float("inf")
     totals = [sum(year) for year in climate["rain_by_year"]]
-    yearly = [ramp(t, *crop["rainfall"]) for t in totals]
+    yearly = [ramp(t, low, opt_low, opt_high, high) for t in totals]
     return mean(yearly), sum(s >= 0.5 for s in yearly), len(yearly)
 
 
@@ -123,21 +146,22 @@ def season_options(crop, climate):
     return options
 
 
-def best_season(crop, climate):
+def best_season(crop, climate, soil=None, irrigated=False):
     """
     The planting month whose season has the best mix of temperature and enough rain (the
     crop's share of its ideal yearly minimum); among equals, one at the start of the rains.
-    Sowing needs rain, so seasons start in a rainy month wherever the place has one.
+    Sowing needs rain, so seasons start in a rainy month wherever the place has one,
+    unless the field is irrigated.
     """
-    needed = crop["rainfall"][1] * crop["months"] / 12
+    needed = rainfall_range(crop, soil or {})[1] * crop["months"] / 12
     onsets = rain_onsets(climate)
     rainy = [r >= RAINY_MONTH_MM for r in climate["monthly_rainfall"]]
     options = season_options(crop, climate)
-    if any(rainy) and not crop["perennial"]:
+    if any(rainy) and not crop["perennial"] and not irrigated:
         options = [o for o in options if rainy[o["month"]]]
 
     def key(s):
-        water = min(s["rain_mm"] / needed, 1.0)
+        water = 1.0 if irrigated else min(s["rain_mm"] / needed, 1.0)
         return round(min(s["temperature"], water), 2), round(s["temperature"], 2), s["month"] in onsets
 
     return max(options, key=key)
@@ -152,9 +176,11 @@ def planting_month(crop, season, climate):
     return seasons[0].split("–")[0]  # plant perennials at the start of the main rains
 
 
-def score_crop(crop, climate, soil):
-    season = best_season(crop, climate)
-    rain, good_years, years = rainfall_fit(crop, climate)
+def score_crop(crop, climate, soil, irrigated=False):
+    season = best_season(crop, climate, soil, irrigated)
+    rain, good_years, years = rainfall_fit(crop, climate, soil)
+    if irrigated:
+        rain = 1.0  # water comes from irrigation, so rainfall no longer limits the crop
     factors = {"temperature": season["temperature"], "rainfall": rain}
     if soil.get("ph") is not None:
         factors["ph"] = ramp(soil["ph"], *crop["ph"])
@@ -189,6 +215,9 @@ def score_crop(crop, climate, soil):
         "rain_years": (good_years, years),
         "planting_month": planting_month(crop, season, climate),
         "texture_group": group,
+        "rain_range": rainfall_range(crop, soil),
+        "lowland": crop.get("lowland_rainfall") is not None and is_lowland(soil),
+        "irrigated": irrigated,
     }
 
 
@@ -205,10 +234,17 @@ def describe(result, climate, soil):
         parts.append(f"Best planted in {result['planting_month']} ({result['planting_month']}–{end} season, "
                      f"about {season['rain_mm']:,.0f} mm of rain).")
 
-    _, r_lo, r_hi, _ = crop["rainfall"]
+    _, r_lo, r_hi, _ = result["rain_range"]
     good_years, years = result["rain_years"]
-    parts.append(f"Yearly rain averages {climate['annual_rainfall_mm']:,} mm (best {r_lo:,.0f}–{r_hi:,.0f} mm) "
-                 f"and suited it in {good_years} of the last {years} years.")
+    best = f"needs at least {r_lo:,.0f} mm" if not crop["perennial"] else f"best {r_lo:,.0f}–{r_hi:,.0f} mm"
+    if result["irrigated"]:
+        parts.append(f"Yearly rain averages {climate['annual_rainfall_mm']:,} mm ({best}); "
+                     "with irrigation, rain does not limit it.")
+    else:
+        parts.append(f"Yearly rain averages {climate['annual_rainfall_mm']:,} mm ({best}) "
+                     f"and suited it in {good_years} of the last {years} years.")
+    if result["lowland"]:
+        parts.append("This flat or wet land can hold water, so it needs less rain here than on slopes.")
 
     _, t_lo, t_hi, _ = crop["temperature"]
     t_min, t_max = season["temp_range"]
@@ -249,7 +285,7 @@ def local_farming_text(share, relative):
     return "Rarely grown around here, so check seed, know-how and buyers first."
 
 
-def recommend(climate, soil, shares=None, alpha=1.0, top_n=TOP_N):
+def recommend(climate, soil, shares=None, alpha=1.0, top_n=TOP_N, irrigated=False):
     """
     The top crops for this climate and soil, best first.
 
@@ -257,10 +293,11 @@ def recommend(climate, soil, shares=None, alpha=1.0, top_n=TOP_N):
     each crop's suitability is weighted by how common it is locally:
         final = suitability x (alpha + (1 - alpha) x share / largest share)
     so proven local crops rise, while a suitable crop new to the area can still appear.
+    With `irrigated`, rainfall no longer limits any crop.
     """
     from .prevalence import CROP_TO_LABEL
 
-    results = [score_crop(c, climate, soil) for c in CROPS]
+    results = [score_crop(c, climate, soil, irrigated) for c in CROPS]
     top_share = max(shares.values()) if shares else 0
     for r in results:
         label = CROP_TO_LABEL.get(r["crop"]["key"])
@@ -270,6 +307,15 @@ def recommend(climate, soil, shares=None, alpha=1.0, top_n=TOP_N):
         weight = 1.0 if r["relative_share"] is None else alpha + (1 - alpha) * r["relative_share"]
         r["final"] = r["score"] * weight
     results.sort(key=lambda r: (round(r["final"] * 20), r["rank_key"][1:]) if shares else r["rank_key"], reverse=True)
+    if shares:
+        # Crops MapSPAM records only as a group (tomato, onion, cabbage are all "vegetables")
+        # share one local figure, so they would tie. Show the best of each group first.
+        seen, first, rest = set(), [], []
+        for r in results:
+            label = CROP_TO_LABEL.get(r["crop"]["key"])
+            (rest if label in seen else first).append(r)
+            seen.add(label)
+        results = first + rest
     top = sorted(results[:top_n], key=lambda r: r["final"], reverse=True)
 
     recommendations = []

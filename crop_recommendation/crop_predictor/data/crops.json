@@ -91,7 +91,13 @@
      "medium"
     ]
    },
-   "note": "Best in lowland fields that hold water, or with irrigation."
+   "note": "Best in lowland fields that hold water, or with irrigation.",
+   "lowland_rainfall": [
+    500.0,
+    750.0,
+    2000.0,
+    4000.0
+   ]
   },
   {
    "key": "sorghum",

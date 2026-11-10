@@ -17,24 +17,28 @@
       "share_covered": 0.87
     },
     "ECOCROP only": {
-      "top3_overlap": 0.291,
-      "share_covered": 0.398
+      "top3_overlap": 0.308,
+      "share_covered": 0.42
     },
     "ECOCROP x blend, alpha=0.0": {
-      "top3_overlap": 0.674,
-      "share_covered": 0.837
+      "top3_overlap": 0.68,
+      "share_covered": 0.841
     },
     "ECOCROP x blend, alpha=0.25": {
-      "top3_overlap": 0.657,
-      "share_covered": 0.826
+      "top3_overlap": 0.672,
+      "share_covered": 0.834
+    },
+    "ECOCROP x blend, alpha=0.3": {
+      "top3_overlap": 0.671,
+      "share_covered": 0.833
     },
     "ECOCROP x blend, alpha=0.5": {
-      "top3_overlap": 0.637,
-      "share_covered": 0.808
+      "top3_overlap": 0.663,
+      "share_covered": 0.826
     },
     "ECOCROP x blend, alpha=0.75": {
-      "top3_overlap": 0.605,
-      "share_covered": 0.774
+      "top3_overlap": 0.644,
+      "share_covered": 0.803
     }
   },
   "per_label": {

@@ -73,10 +73,10 @@
     "lat",
     "lon"
   ],
-  "alpha": 0.5,
+  "alpha": 0.3,
   "model_weight": 0.5,
   "neighbours": 8,
   "data": "MapSPAM 2010 v2.0 harvested area (IFPRI, CC BY 4.0); WorldClim 2.1 normals (CC BY 4.0)",
-  "trained_at": "2026-10-12T15:34:58",
+  "trained_at": "2026-11-10T22:50:13",
   "cells": 6804
 }

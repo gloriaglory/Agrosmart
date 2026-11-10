@@ -66,6 +66,10 @@ OVERRIDES = {
     "banana": {"temperature": [10.0, 17.0, 30.0, 40.0], "max_altitude_m": 2400.0},
     # ECOCROP's 700 mm upper limit is far below the Lake Zone, where sorghum is grown at 800-1,000 mm.
     "sorghum": {"rainfall": [300.0, 450.0, 1000.0, 1500.0]},
+    # ECOCROP's rice range (1,000 mm minimum) is for rain-fed upland rice. Most Tanzanian rice is
+    # lowland rice in bunded fields that also catch run-off, grown in the Lake Zone plains on
+    # 700-1,000 mm of rain. Used on flat land and wetland (suitability.is_lowland).
+    "rice": {"lowland_rainfall": [500.0, 750.0, 2000.0, 4000.0]},
     # Arabica: ideal 15-24 °C (International Coffee Organization) and 1,200-1,800 mm of rain;
     # ECOCROP's 14-28 °C would put it in hot lowlands.
     "coffee_arabica": {"temperature": [10.0, 15.0, 24.0, 30.0], "rainfall": [750.0, 1200.0, 2300.0, 4200.0]},

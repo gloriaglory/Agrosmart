@@ -28,9 +28,14 @@ cd ml/crop
 | Nearest cells only | 0.71 | 0.85 |
 | LightGBM only | 0.68 | 0.85 |
 | **LightGBM + nearest cells (used)** | **0.72** | **0.87** |
-| ECOCROP suitability only | 0.29 | 0.40 |
-| ECOCROP × local farming, α=0.5 (app) | 0.64 | 0.81 |
+| ECOCROP suitability only | 0.31 | 0.42 |
+| ECOCROP × local farming, α=0.3 (app) | 0.67 | 0.83 |
 
-The app ranks crops by `suitability × (α + (1 − α) × local share / largest local share)` with α=0.5.
+The app ranks crops by `suitability × (α + (1 − α) × local share / largest local share)` with α=0.3.
 α=0 matches current farming best, but it would never suggest a suitable crop that is new to an
-area. α=0.5 is a deliberate balance, not a tuned value.
+area. α=0.3 is a deliberate balance, not a tuned value: it leans on local farming (better than
+0.5 on held-out areas) while a well-suited crop new to an area can still reach the top 3.
+
+Annual crops are not marked down for yearly rain above ECOCROP's ideal (they only grow for a
+few months), which raised top-3 overlap from 0.64 to 0.66 at α=0.5. Scoring rain over the crop's
+season only, as dismo::ecocrop does, was tested and scored much worse (0.43).

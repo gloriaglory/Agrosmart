@@ -3,7 +3,13 @@ import PageHero from "../components/PageHero";
 import recommendHeroImg from "../assets/images/farm.jpeg";
 import React, { useState } from "react";
 import farm from "../assets/images/farm.jpeg";
-import { tanzaniaRegions } from "../components/regions";
+import { farmingAreas, tanzaniaRegions } from "../components/regions";
+
+// Search options: regions (pin on the capital) and farming districts ("Kyela (Mbeya)")
+const searchPlaces = [
+  ...tanzaniaRegions.map((r) => ({ label: r.name, ...r })),
+  ...farmingAreas.map((a) => ({ label: `${a.name} (${a.region})`, ...a })),
+];
 import LocationPicker from "../components/LocationPicker";
 
 type RecommendationResponse = {
@@ -52,6 +58,7 @@ const CropRecommendation: React.FC = () => {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [result, setResult] = useState<RecommendationResponse | null>(null);
   const [region, setRegion] = useState("");
+  const [irrigated, setIrrigated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,7 +80,7 @@ const CropRecommendation: React.FC = () => {
       const response = await fetch(`${API_URL}/api/recommend/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ latitude, longitude }),
+        body: JSON.stringify({ latitude, longitude, irrigated }),
       });
 
       const data = await response.json();
@@ -94,9 +101,10 @@ const CropRecommendation: React.FC = () => {
   const handleSearch = () => {
     if (!region.trim()) return;
 
-    const matchedRegion = tanzaniaRegions.find(
-      (r) => r.name.toLowerCase() === region.toLowerCase(),
-    );
+    const query = region.trim().toLowerCase();
+    const matchedRegion =
+      searchPlaces.find((p) => p.label.toLowerCase() === query) ??
+      searchPlaces.find((p) => p.name.toLowerCase() === query);
 
     if (matchedRegion) {
       setLatitude(matchedRegion.latitude);
@@ -104,7 +112,7 @@ const CropRecommendation: React.FC = () => {
       setError(null);
     } else {
       setError(
-        "Region not found. Please check the spelling or try another region.",
+        "Place not found. Please check the spelling or pick one from the list.",
       );
     }
   };
@@ -122,14 +130,14 @@ const CropRecommendation: React.FC = () => {
           <div className="card space-y-6 p-5 lg:col-span-1">
             <div>
               <label htmlFor="region" className="label">
-                Search by region
+                Search by region or district
               </label>
               <div className="flex gap-2">
                 <input
                   id="region"
                   type="text"
                   list="region-list"
-                  placeholder="e.g. Dodoma"
+                  placeholder="e.g. Dodoma or Kyela"
                   value={region}
                   onChange={(e) => setRegion(e.target.value)}
                   onKeyDown={(e) =>
@@ -138,8 +146,8 @@ const CropRecommendation: React.FC = () => {
                   className="input"
                 />
                 <datalist id="region-list">
-                  {tanzaniaRegions.map((r) => (
-                    <option key={r.name} value={r.name} />
+                  {searchPlaces.map((p) => (
+                    <option key={p.label} value={p.label} />
                   ))}
                 </datalist>
                 <button
@@ -156,6 +164,10 @@ const CropRecommendation: React.FC = () => {
               onSubmit={handleSubmit}
               className="space-y-4 border-t border-stone-200 pt-6"
             >
+              <p className="text-xs text-stone-500">
+                A region search puts the pin on its capital. For the best
+                results, pick a district or tap your farm on the map.
+              </p>
               <p className="text-sm font-medium text-stone-700">
                 Selected location
               </p>
@@ -187,6 +199,20 @@ const CropRecommendation: React.FC = () => {
                   />
                 </div>
               </div>
+              <label className="flex items-start gap-2 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={irrigated}
+                  onChange={(e) => setIrrigated(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  I can irrigate this field
+                  <span className="block text-xs text-stone-500">
+                    Rainfall will no longer limit which crops are suggested.
+                  </span>
+                </span>
+              </label>
               {error && <p className="alert-error">{error}</p>}
               <button
                 type="submit"
@@ -219,6 +245,12 @@ const CropRecommendation: React.FC = () => {
               {result.location.longitude.toFixed(4)}
               {result.weather.elevation != null &&
                 ` · ${Math.round(result.weather.elevation).toLocaleString()} m above sea level`}
+            </p>
+            <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              These crops are for this exact spot. Other parts of{" "}
+              {result.location.region ?? "the region"} can have a different
+              climate and soil (lowlands, valleys, highlands), so tap the map
+              where your farm is to check it.
             </p>
 
             <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">

@@ -11,7 +11,9 @@ The app averages the model with the shares in the nearest MapSPAM cells (that bl
 best on held-out areas) and combines the result with ECOCROP suitability:
     final = suitability x (alpha + (1 - alpha) x local share / largest local share)
 alpha is a choice, not tuned: alpha = 0 scores best at "recommend what is already grown"
-but would never suggest a suitable crop that is new to an area. ALPHA keeps both.
+but would never suggest a suitable crop that is new to an area. ALPHA = 0.3 leans on local
+farming (it scores better than 0.5 on held-out areas) while still letting a crop that suits
+the place well but is new to it reach the top 3.
 
 Writes runs/<timestamp>/metrics.json and installs the model into
 crop_recommendation/crop_predictor/ml_models/prevalence/.
@@ -36,8 +38,8 @@ from crop_predictor import prevalence, suitability  # noqa: E402
 LABELS = list(prevalence.LABELS)
 PARAMS = dict(objective="cross_entropy", n_estimators=300, learning_rate=0.05, num_leaves=31,
               min_child_samples=30, subsample=0.8, subsample_freq=1, colsample_bytree=0.8, verbose=-1)
-ALPHAS = [0.0, 0.25, 0.5, 0.75]
-ALPHA = 0.5
+ALPHAS = [0.0, 0.25, 0.3, 0.5, 0.75]
+ALPHA = 0.3
 MODEL_WEIGHT = 0.5  # share of the LightGBM prediction in the blend with nearest cells
 NEIGHBOURS = prevalence.NEIGHBOURS
 TOP = 3

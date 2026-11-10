@@ -270,9 +270,9 @@ Training code lives in `ml/`. Downloaded data and training runs are git-ignored.
 | Method | Top-3 overlap with crops actually grown |
 |---|---|
 | National average | 0.44 |
-| ECOCROP suitability only | 0.29 |
+| ECOCROP suitability only | 0.31 |
 | LightGBM + nearest cells | 0.72 |
-| Suitability × local farming (what the app ranks by) | 0.64 |
+| Suitability × local farming (what the app ranks by) | 0.67 |
 
 ## Testing
 

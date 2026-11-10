@@ -91,6 +91,36 @@ class SuitabilityTests(SimpleTestCase):
         self.assertGreater(suitability.score_crop(maize, steady, SOIL)["factors"]["rainfall"],
                            suitability.score_crop(maize, failing, SOIL)["factors"]["rainfall"])
 
+    def test_wet_highland_does_not_penalise_annual_crops_for_extra_rain(self):
+        # Mbeya-like: ~1,500 mm in one Nov–Apr season, 18 °C. Maize and potato grow for a few
+        # months, so rain above ECOCROP's ideal yearly total must not mark them down.
+        wet = make_climate(rain_year=[260, 230, 250, 170, 40, 0, 0, 0, 0, 20, 120, 260], temperature=18,
+                           elevation=1700)
+        for key in ("maize", "irish_potato"):
+            self.assertEqual(suitability.score_crop(self.crop(key), wet, SOIL)["factors"]["rainfall"], 1.0)
+
+    def test_perennials_keep_the_upper_rain_limit(self):
+        soaked = make_climate(rain_year=[600] * 12, temperature=24)
+        self.assertLess(suitability.score_crop(self.crop("cashew"), soaked, SOIL)["factors"]["rainfall"], 0.5)
+
+    def test_lowland_rice_needs_less_rain_than_on_slopes(self):
+        lake_zone = make_climate(rain_year=[120, 110, 140, 120, 30, 0, 0, 0, 5, 30, 90, 130], temperature=24)
+        slope = SOIL | {"slope_angle": 8.0}
+        flat = SOIL | {"slope_angle": 1.0}
+        rice = self.crop("rice")
+        self.assertEqual(suitability.score_crop(rice, lake_zone, slope)["score"], 0.0)
+        lowland = suitability.score_crop(rice, lake_zone, flat)
+        self.assertGreater(lowland["score"], 0.7)
+        self.assertIn("flat or wet land", suitability.describe(lowland, lake_zone, flat))
+
+    def test_irrigation_lifts_rain_limits(self):
+        dry = make_climate(rain_year=[60, 50, 60, 30, 5, 0, 0, 0, 0, 5, 20, 50], temperature=24)
+        rice = self.crop("rice")
+        self.assertEqual(suitability.score_crop(rice, dry, SOIL)["factors"]["rainfall"], 0.0)
+        watered = suitability.score_crop(rice, dry, SOIL, irrigated=True)
+        self.assertEqual(watered["factors"]["rainfall"], 1.0)
+        self.assertIn("with irrigation", suitability.describe(watered, dry, SOIL))
+
     def test_recommend_returns_three_explained_crops_best_first(self):
         crops = suitability.recommend(make_climate(), SOIL)
         self.assertEqual(len(crops), 3)
@@ -135,6 +165,12 @@ class LocalFarmingTests(SimpleTestCase):
         self.assertAlmostEqual(by_key["sesame"]["score"], plain["sesame"], places=3)
         self.assertAlmostEqual(by_key["maize"]["score"], plain["maize"] * 0.5, places=2)
         self.assertIn("Widely grown around here", by_key["sesame"]["explanation"])
+
+    def test_one_crop_per_mapspam_group_in_the_top_three(self):
+        shares = {label: 0.0 for label in prevalence.LABELS} | {"vegetables": 1.0}
+        top = suitability.recommend(make_climate(), SOIL, shares, alpha=0.3)
+        groups = [prevalence.CROP_TO_LABEL[r["key"]] for r in top]
+        self.assertEqual(groups.count("vegetables"), 1)
 
 
 class MarketTests(SimpleTestCase):
