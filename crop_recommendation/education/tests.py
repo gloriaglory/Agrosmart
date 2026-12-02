@@ -345,6 +345,54 @@ class PostFilterTests(APITestCase):
         self.client.force_authenticate(self.asha)
         self.assertEqual(self.titles(mine=1), ["Composting basics"])
 
+    def test_sort_by_likes(self):
+        self.old.likes.add(self.asha, self.juma)
+        self.compost.likes.add(self.juma)
+        self.assertEqual(self.titles(sort="likes"), ["Drip irrigation", "Composting basics", "Maize spacing"])
+
     def test_comment_count_in_list(self):
         res = self.client.get(self.url, {"search": "maize"})
         self.assertEqual(res.data[0]["comments_count"], 2)
+
+
+class PostLikeTests(APITestCase):
+    url = "/api/education/contents/"
+
+    def setUp(self):
+        self.asha = User.objects.create_user("asha", "a@example.com", "p")
+        self.juma = User.objects.create_user("juma", "j@example.com", "p")
+        self.post = Content.objects.create(title="Soil health", url_or_text="Text", status=Content.APPROVED)
+        Comment.objects.create(content=self.post, author=self.asha, text="Nice")
+        Comment.objects.create(content=self.post, author=self.juma, text="Thanks")
+
+    def like(self, user, post=None):
+        self.client.force_authenticate(user)
+        return self.client.post(f"{self.url}{(post or self.post).id}/like/")
+
+    def test_like_toggles(self):
+        res = self.like(self.asha)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data, {"liked": True, "likes_count": 1})
+        self.assertEqual(self.like(self.juma).data["likes_count"], 2)
+        self.assertEqual(self.like(self.asha).data, {"liked": False, "likes_count": 1})
+
+    def test_anonymous_cannot_like(self):
+        self.assertEqual(self.client.post(f"{self.url}{self.post.id}/like/").status_code, 401)
+
+    def test_list_shows_counts_and_own_like(self):
+        self.post.likes.add(self.asha, self.juma)
+        self.client.force_authenticate(self.asha)
+        data = self.client.get(self.url).data[0]
+        # Likes and comments are counted together; neither multiplies the other
+        self.assertEqual((data["likes_count"], data["comments_count"], data["liked"]), (2, 2, True))
+        self.client.force_authenticate(None)
+        self.assertFalse(self.client.get(self.url).data[0]["liked"])
+
+    def test_single_post_can_be_opened_from_a_shared_link(self):
+        res = self.client.get(f"{self.url}{self.post.id}/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["title"], "Soil health")
+
+    def test_cannot_like_pending_post(self):
+        pending = Content.objects.create(title="Draft", url_or_text="Text", author=self.asha, status=Content.PENDING)
+        self.assertEqual(self.like(self.asha, pending).status_code, 400)

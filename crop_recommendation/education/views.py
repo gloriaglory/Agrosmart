@@ -1,8 +1,8 @@
 from datetime import date, timedelta
 
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Value
 from django.utils import timezone
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -38,11 +38,19 @@ class ContentViewSet(viewsets.ModelViewSet):
         'newest': ['-created_at'],
         'oldest': ['created_at'],
         'comments': ['-num_comments', '-created_at'],
+        'likes': ['-num_likes', '-created_at'],
         'title': ['title'],
     }
 
     def get_queryset(self):
-        qs = visible_posts(self.request.user).annotate(num_comments=Count('comments'))
+        user = self.request.user
+        # distinct: counting two relations at once would otherwise multiply the counts
+        qs = visible_posts(user).annotate(
+            num_comments=Count('comments', distinct=True),
+            num_likes=Count('likes', distinct=True),
+            is_liked=Exists(Content.likes.through.objects.filter(content_id=OuterRef('pk'), user_id=user.pk))
+            if user.is_authenticated else Value(False),
+        )
         if self.action == 'list':
             qs = self.filter_list(qs)
         sort = self.request.query_params.get('sort', 'newest')
@@ -53,7 +61,7 @@ class ContentViewSet(viewsets.ModelViewSet):
         Optional filters:
           type=article|video          search=<words in title, article text, video description or author>
           period=week|month|year      date_from=YYYY-MM-DD  date_to=YYYY-MM-DD
-          mine=1 (your own posts)     sort=newest|oldest|comments|title
+          mine=1 (your own posts)     sort=newest|oldest|comments|likes|title
         """
         params = self.request.query_params
 
@@ -88,6 +96,21 @@ class ContentViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    def like(self, request, pk=None):
+        """Like the post, or remove the like if it is already liked (like Instagram's heart)."""
+        post = self.get_object()
+        if post.status != Content.APPROVED:
+            return Response({'detail': "You can like this post once it is published."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if post.likes.filter(pk=request.user.pk).exists():
+            post.likes.remove(request.user)
+            liked = False
+        else:
+            post.likes.add(request.user)
+            liked = True
+        return Response({'liked': liked, 'likes_count': post.likes.count()})
 
 
 class CommentViewSet(viewsets.ModelViewSet):

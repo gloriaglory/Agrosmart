@@ -47,6 +47,7 @@ class Content(models.Model):
     ]
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
     moderation_note = models.CharField(max_length=255, blank=True)
+    likes = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name='liked_education_posts', blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
 

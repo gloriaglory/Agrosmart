@@ -2,7 +2,7 @@ import { API_URL, authHeaders } from "../config";
 import PageHero from "../components/PageHero";
 import learnHeroImg from "../assets/images/farm2.jpeg";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Comments from "../components/Comments";
 import { useUser } from "../UserContext";
 
@@ -19,7 +19,91 @@ interface Content {
   status: "approved" | "pending" | "rejected";
   moderation_note: string;
   comments_count: number;
+  likes_count: number;
+  liked: boolean;
   created_at: string;
+}
+
+// Instagram-style heart: outline, or filled red when liked
+function HeartIcon({
+  filled,
+  className = "h-6 w-6",
+}: {
+  filled: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={filled ? 0 : 1.8}
+    >
+      <path
+        strokeLinejoin="round"
+        d="M12 20.7s-7.5-4.6-9.6-9.3C1 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.3 1.8-2.1 3.3-3.3 5.4-3.3 3.6 0 5.6 3.7 4.2 6.9-2.1 4.7-9.6 9.3-9.6 9.3z"
+      />
+    </svg>
+  );
+}
+
+function CommentIcon({ className = "h-6 w-6" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinejoin="round"
+    >
+      <path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.6-4.3A8.5 8.5 0 1 1 20.5 11.5z" />
+    </svg>
+  );
+}
+
+// Paper plane, like Instagram's share button
+function ShareIcon({ className = "h-6 w-6" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinejoin="round"
+    >
+      <path d="M21.5 3 10 13.5M21.5 3l-7 18-4.5-7.5L2.5 9.5z" />
+    </svg>
+  );
+}
+
+const countLabel = (n: number, word: string) =>
+  `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+// Address of a single post; opening it shows that post
+const postLink = (id: number) =>
+  `${window.location.origin}/education?post=${id}`;
+
+// Copy text, also on plain-http pages where the Clipboard API is unavailable
+async function copyText(text: string) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  if (!ok) throw new Error("copy failed");
 }
 
 // Filter choices; the values match the API's query parameters
@@ -39,6 +123,7 @@ const SORT_OPTIONS = [
   { value: "", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
   { value: "comments", label: "Most discussed" },
+  { value: "likes", label: "Most liked" },
   { value: "title", label: "Title A–Z" },
 ];
 const FILTER_KEYS = ["q", "type", "period", "from", "to", "sort", "mine"];
@@ -79,6 +164,9 @@ export default function Education() {
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+  const [heartBurst, setHeartBurst] = useState(false);
+  const navigate = useNavigate();
 
   // Filters live in the address bar, so a filtered view can be shared or bookmarked
   const [searchParams, setSearchParams] = useSearchParams();
@@ -220,7 +308,7 @@ export default function Education() {
     });
     if (res.ok) {
       await fetchContents();
-      setActiveContent(null);
+      closePost();
     }
   };
 
@@ -237,6 +325,132 @@ export default function Education() {
   );
 
   const embedUrl = (url: string) => url.replace("watch?v=", "embed/");
+
+  // The open post lives in the address bar (?post=12), so its link can be shared
+  const postParam = searchParams.get("post");
+  const openPost = (c: Content) => {
+    setActiveContent(c);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("post", String(c.id));
+      return next;
+    });
+  };
+  const closePost = () => {
+    setActiveContent(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("post");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  // Open a post from a shared link, or close it when going back
+  useEffect(() => {
+    if (!postParam) {
+      setActiveContent(null);
+      return;
+    }
+    if (activeContent && String(activeContent.id) === postParam) return;
+    const listed = contents.find((c) => String(c.id) === postParam);
+    if (listed) {
+      setActiveContent(listed);
+      return;
+    }
+    let cancelled = false;
+    fetch(`${CONTENTS_API}${encodeURIComponent(postParam)}/`, {
+      headers: authHeaders(),
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (res.ok) setActiveContent(await res.json());
+        else {
+          setToast("That post is no longer available.");
+          closePost();
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postParam, contents, user]);
+
+  // Short message at the bottom of the screen
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const updatePost = (id: number, change: (c: Content) => Content) => {
+    setContents((list) => list.map((c) => (c.id === id ? change(c) : c)));
+    setActiveContent((c) => (c && c.id === id ? change(c) : c));
+  };
+
+  const toggleLike = async (c: Content) => {
+    if (!user) {
+      navigate("/login", { state: { from: `/education?post=${c.id}` } });
+      return;
+    }
+    if (c.status !== "approved") return;
+    // Show the change straight away, then match what the server says
+    updatePost(c.id, (p) => ({
+      ...p,
+      liked: !p.liked,
+      likes_count: p.likes_count + (p.liked ? -1 : 1),
+    }));
+    try {
+      const res = await fetch(`${CONTENTS_API}${c.id}/like/`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      updatePost(c.id, (p) => ({
+        ...p,
+        liked: data.liked,
+        likes_count: data.likes_count,
+      }));
+    } catch {
+      updatePost(c.id, () => c);
+      setToast("Could not update the like. Please try again.");
+    }
+  };
+
+  // Double-tap the post to like it, like Instagram (never unlikes)
+  const doubleTapLike = (c: Content) => {
+    if (!user || c.status !== "approved") return;
+    setHeartBurst(true);
+    setTimeout(() => setHeartBurst(false), 700);
+    if (!c.liked) toggleLike(c);
+  };
+
+  // Phones open the share sheet (WhatsApp, SMS…); elsewhere the link is copied
+  const sharePost = async (c: Content) => {
+    const url = postLink(c.id);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: c.title,
+          text: `${c.title} on AgroSmart`,
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      }
+    }
+    try {
+      await copyText(url);
+      setToast("Link copied");
+    } catch {
+      setToast(`Copy this link: ${url}`);
+    }
+  };
 
   return (
     <div>
@@ -258,7 +472,7 @@ export default function Education() {
         ) : (
           <Link
             to="/login"
-            state={{ from: "/education" }}
+            state={{ from: `/education${window.location.search}` }}
             className="btn-secondary"
           >
             Log in to share content
@@ -435,12 +649,13 @@ export default function Education() {
                 />
               )}
               <div
-                onClick={() => setActiveContent(c)}
+                onClick={() => openPost(c)}
                 className="flex flex-1 cursor-pointer flex-col p-4"
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") setActiveContent(c);
+                  if (e.key === "Enter" && e.target === e.currentTarget)
+                    openPost(c);
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -477,10 +692,43 @@ export default function Education() {
                   </p>
                 )}
                 <div className="mt-auto flex items-center justify-between pt-4 text-sm">
-                  <span className="text-stone-500">
-                    {c.comments_count} comment
-                    {c.comments_count === 1 ? "" : "s"}
-                  </span>
+                  <div className="flex items-center gap-4 text-stone-600">
+                    {c.status === "approved" && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleLike(c);
+                        }}
+                        aria-pressed={c.liked}
+                        aria-label={c.liked ? "Unlike" : "Like"}
+                        className={`flex items-center gap-1 transition-transform active:scale-90 ${
+                          c.liked ? "text-red-500" : "hover:text-stone-900"
+                        }`}
+                      >
+                        <HeartIcon filled={c.liked} className="h-5 w-5" />
+                        <span className="text-stone-600">{c.likes_count}</span>
+                      </button>
+                    )}
+                    <span
+                      className="flex items-center gap-1"
+                      aria-label={countLabel(c.comments_count, "comment")}
+                    >
+                      <CommentIcon className="h-5 w-5" />
+                      {c.comments_count}
+                    </span>
+                    {c.status === "approved" && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          sharePost(c);
+                        }}
+                        aria-label={`Share ${c.title}`}
+                        className="hover:text-stone-900"
+                      >
+                        <ShareIcon className="h-5 w-5" />
+                      </button>
+                    )}
+                  </div>
                   {canManage(c) && (
                     <button
                       onClick={(e) => {
@@ -502,7 +750,7 @@ export default function Education() {
         {activeContent && (
           <div
             className="modal-backdrop"
-            onClick={() => setActiveContent(null)}
+            onClick={closePost}
             role="dialog"
             aria-modal="true"
             aria-labelledby="modal-title"
@@ -512,7 +760,18 @@ export default function Education() {
               onClick={(e) => e.stopPropagation()}
             >
               {/* Post */}
-              <div className="max-h-[40vh] shrink-0 overflow-y-auto bg-stone-50 md:max-h-none md:w-3/5 md:shrink">
+              <div
+                className="relative max-h-[40vh] shrink-0 overflow-y-auto bg-stone-50 md:max-h-none md:w-3/5 md:shrink"
+                onDoubleClick={() => doubleTapLike(activeContent)}
+              >
+                {heartBurst && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                    <HeartIcon
+                      filled
+                      className="h-24 w-24 animate-ping text-white drop-shadow-lg"
+                    />
+                  </div>
+                )}
                 {activeContent.type === "youtube" ? (
                   <div
                     className={`flex flex-col ${activeContent.description ? "" : "h-full justify-center bg-stone-900"}`}
@@ -564,12 +823,58 @@ export default function Education() {
                     </h3>
                   </div>
                   <button
-                    onClick={() => setActiveContent(null)}
+                    onClick={closePost}
                     className="btn-ghost -mr-2 shrink-0 px-2 py-1 text-xs"
                   >
                     Close
                   </button>
                 </div>
+                {activeContent.status === "approved" && (
+                  <div className="border-b border-stone-200 px-5 py-3">
+                    <div className="flex items-center gap-4 text-stone-800">
+                      <button
+                        onClick={() => toggleLike(activeContent)}
+                        aria-pressed={activeContent.liked}
+                        aria-label={activeContent.liked ? "Unlike" : "Like"}
+                        className={`transition-transform active:scale-90 ${
+                          activeContent.liked
+                            ? "text-red-500"
+                            : "hover:text-stone-500"
+                        }`}
+                      >
+                        <HeartIcon filled={activeContent.liked} />
+                      </button>
+                      <button
+                        onClick={() => sharePost(activeContent)}
+                        aria-label="Share"
+                        className="hover:text-stone-500"
+                      >
+                        <ShareIcon />
+                      </button>
+                    </div>
+                    <p className="mt-1.5 text-sm font-semibold text-stone-900">
+                      {activeContent.likes_count > 0
+                        ? countLabel(activeContent.likes_count, "like")
+                        : user
+                          ? "Be the first to like this"
+                          : "No likes yet"}
+                    </p>
+                    {!user && (
+                      <p className="text-xs text-stone-500">
+                        <Link
+                          to="/login"
+                          state={{
+                            from: `/education?post=${activeContent.id}`,
+                          }}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          Log in
+                        </Link>{" "}
+                        to like posts.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {activeContent.status === "approved" ? (
                   <Comments
                     key={activeContent.id}
@@ -735,6 +1040,14 @@ export default function Education() {
           </div>
         )}
       </div>
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 break-all rounded-full bg-stone-900 px-4 py-2 text-sm text-white shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

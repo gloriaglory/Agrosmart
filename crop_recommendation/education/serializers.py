@@ -103,18 +103,33 @@ class CommentSerializer(serializers.ModelSerializer):
 class ContentSerializer(serializers.ModelSerializer):
     author = CommentAuthorSerializer(read_only=True)
     comments_count = serializers.SerializerMethodField()
+    likes_count = serializers.SerializerMethodField()
+    liked = serializers.SerializerMethodField()
     moderation_note = serializers.SerializerMethodField()
 
     class Meta:
         model = Content
         fields = ['id', 'title', 'type', 'url_or_text', 'description', 'thumbnail', 'author', 'status',
-                  'moderation_note', 'comments_count', 'created_at']
+                  'moderation_note', 'comments_count', 'likes_count', 'liked', 'created_at']
         read_only_fields = ['status']
 
     def get_comments_count(self, obj):
         # Lists count comments in the same query (num_comments); fall back for single posts
         count = getattr(obj, 'num_comments', None)
         return obj.comments.count() if count is None else count
+
+    def get_likes_count(self, obj):
+        count = getattr(obj, 'num_likes', None)
+        return obj.likes.count() if count is None else count
+
+    def get_liked(self, obj):
+        # Views annotate is_liked for the current user; fall back for single objects
+        liked = getattr(obj, 'is_liked', None)
+        if liked is not None:
+            return liked
+        request = self.context.get('request')
+        user = request.user if request else None
+        return bool(user and user.is_authenticated) and obj.likes.filter(pk=user.pk).exists()
 
     def get_moderation_note(self, obj):
         # Only the author and admins see why a post is waiting or was rejected
